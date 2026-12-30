@@ -66,7 +66,7 @@ await req('🌍 Без основного района',99);
 await req('/weather',99);
 assert.match(messages.at(-1).text,/Кировский/);
 await req('/version',99);
-assert.match(messages.at(-1).text,/2\.0\.0/);
+assert.match(messages.at(-1).text,/2\.0\.1/);
 console.log('PASS: primary district selection, user isolation, forecasts, whole city, ranking, personalized cron, reset, version.');
 
 
@@ -185,3 +185,19 @@ await req('✅ Удалить мои данные',spamUser);
 assert.match(messages.at(-1).text,/настройки удалены/);
 for(const table of ['weather_preferences','weather_subscribers','weather_alert_subscribers','weather_morning_times','weather_usage'])assert.equal(db.prepare('SELECT COUNT(*) n FROM '+table+' WHERE chat_id=?').get(String(spamUser)).n,0);
 console.log('PASS: seven-day forecast, clothes, selectable morning time, daily deduplication, admin access, request limit, help, data reset.');
+
+
+let metadataBefore=messages.length;
+await req('/releaseprofile',99);
+assert.equal(messages.length,metadataBefore);
+await req('/releaseprofile',42);
+let metadataCalls=messages.slice(metadataBefore);
+assert.equal(metadataCalls.length,5);
+assert.ok(metadataCalls[0].short_description.length<=120&&metadataCalls[0].short_description.includes('Уфы'));
+assert.ok(metadataCalls[1].description.length<=512&&metadataCalls[1].description.includes('Open-Meteo'));
+assert.ok(metadataCalls[2].commands.some(x=>x.command==='week'));
+assert.ok(!metadataCalls[2].commands.some(x=>x.command==='admin'));
+assert.equal(metadataCalls[3].scope.chat_id,42);
+assert.ok(metadataCalls[3].commands.some(x=>x.command==='admin'));
+assert.match(metadataCalls[4].text,/Описание и команды обновлены/);
+console.log('PASS: owner-only profile update and command scope.');

@@ -1,4 +1,4 @@
-// UFA WEATHER 2.0 • Obsidian Software Works
+// UFA WEATHER 2.0.1 • Obsidian Software Works
 // Replace code of the existing ufa-weather Worker. Keep BOT_TOKEN, ADMIN_ID,
 // WEBHOOK_SECRET and D1 binding DB. See wrangler.toml for cron schedules.
 const districts = [
@@ -369,17 +369,50 @@ async function forgetData(env,id){
     return send(env,id,'✅ Район и персональные настройки удалены, рассылки выключены.'+(k===String(env.ADMIN_ID)?' ID владельца остаётся в настройках сервера.':''));
   }catch{return send(env,id,'Не удалось полностью удалить настройки. Попробуй ещё раз.');}
 }
+// Release metadata can be applied once by the owner without exposing a bot token.
+const publicCommands=[
+  {command:'start',description:'Открыть главное меню'},
+  {command:'weather',description:'Погода сейчас'},
+  {command:'today',description:'Прогноз на сегодня'},
+  {command:'week',description:'Прогноз на неделю'},
+  {command:'district',description:'Мой район'},
+  {command:'all',description:'Погода по всем районам'},
+  {command:'rank',description:'Сравнить районы'},
+  {command:'out',description:'Когда лучше выйти'},
+  {command:'clothes',description:'Что надеть'},
+  {command:'changes',description:'Что изменится'},
+  {command:'morning',description:'Утренний прогноз'},
+  {command:'alerts',description:'Умные уведомления'},
+  {command:'help',description:'Помощь и настройки данных'}
+];
+async function releaseProfile(env,id){
+  if(String(id)!==String(env.ADMIN_ID))return;
+  const short='Погода по 7 районам Уфы, прогноз на неделю и умные уведомления. Obsidian Software Works.';
+  const description='🌦 Погода Уфы | 102\n\n• Прогноз по всем семи районам.\n• Погода на неделю и сравнение районов.\n• Когда лучше выйти и что надеть.\n• Утренний прогноз в выбранное время.\n• Предупреждения о переменах погоды.\n\nБесплатно. Места в автоматических рассылках ограничены. Источник прогноза: Open-Meteo.\n\nПроект Obsidian Software Works.';
+  const tasks=[
+    ['Краткое описание','setMyShortDescription',{short_description:short}],
+    ['Полное описание','setMyDescription',{description}],
+    ['Команды','setMyCommands',{commands:publicCommands}],
+    ['Команды владельца','setMyCommands',{scope:{type:'chat',chat_id:id},commands:[...publicCommands,{command:'admin',description:'Статистика владельца'},{command:'releaseprofile',description:'Обновить профиль бота'}]}]
+  ];
+  const result=[];
+  for(const [name,method,args] of tasks){
+    try{await tg(env,method,args);result.push('✅ '+name);}catch{result.push('❌ '+name);}
+  }
+  return send(env,id,'<b>Профиль бота</b>\n'+result.join('\n')+'\n\n'+(result.every(x=>x.startsWith('✅'))?'Описание и команды обновлены.':'Не все изменения применены. Повтори /releaseprofile позже.'));
+}
 async function handle(env,m){
   if(m?.chat?.type!=='private'||!Number.isSafeInteger(m.chat.id)||typeof m.text!=='string')return;
   const id=m.chat.id,txt=m.text.trim();
-  const valid=Object.values(B).includes(txt)||['/start','/help','/version','/admin','/week','/clothes','/weather','/today','/rank','/out','/changes','/district','/all','/settings','/alerts','/alertson','/alertsoff','/morning','/subscribe','/unsubscribe','/forget','✅ Включить утренний прогноз'].includes(txt)||districts.some(d=>txt==='📍 '+d[0]||txt==='⭐ '+d[0])||MORNING_TIMES.some(t=>txt==='⏰ '+t);
+  const valid=Object.values(B).includes(txt)||['/start','/help','/version','/admin','/releaseprofile','/week','/clothes','/weather','/today','/rank','/out','/changes','/district','/all','/settings','/alerts','/alertson','/alertsoff','/morning','/subscribe','/unsubscribe','/forget','✅ Включить утренний прогноз'].includes(txt)||districts.some(d=>txt==='📍 '+d[0]||txt==='⭐ '+d[0])||MORNING_TIMES.some(t=>txt==='⏰ '+t);
   if(!valid)return;
   if(![B.morningOff,B.unsubscribe,'/unsubscribe',B.alertsOff,'/alertsoff',B.forgetYes].includes(txt)&&!await requestAllowed(env,id))return;
   if(txt===B.admin||txt==='/admin')return adminPanel(env,id);
+  if(txt==='/releaseprofile')return releaseProfile(env,id);
   if(txt===B.help||txt==='/help')return send(env,id,helpText(),helpMenu);
   if(txt===B.forget||txt==='/forget')return send(env,id,'Удалить выбранный район, историю уведомлений и отключить рассылки? Это можно настроить заново.',forgetMenu);
   if(txt===B.forgetYes)return forgetData(env,id);
-  if(txt==='/version')return send(env,id,'<b>UFA WEATHER | 102</b>\nВерсия 2.0.0\n'+(env.DB?'Основной район, подписки и умные уведомления доступны.':'Сводка и прогнозы доступны. Сохранение района пока не подключено.'));
+  if(txt==='/version')return send(env,id,'<b>UFA WEATHER | 102</b>\nВерсия 2.0.1\n'+(env.DB?'Основной район, подписки и умные уведомления доступны.':'Сводка и прогнозы доступны. Сохранение района пока не подключено.'));
   if([B.alerts,'/alerts',B.alertsOn,B.alertsOff,'/alertson','/alertsoff'].includes(txt)){
     return alertSettings(env,id,[B.alertsOn,'/alertson'].includes(txt)?'on':[B.alertsOff,'/alertsoff'].includes(txt)?'off':'status');
   }
@@ -482,6 +515,7 @@ export default {
 };
 // Source: Open-Meteo, noncommercial free tier. Forecasts are model-derived.
 // D1 is optional. No need to reconnect webhook or change existing secrets / cron.
+
 
 
 
