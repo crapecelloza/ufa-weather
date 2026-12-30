@@ -1,4 +1,4 @@
-// UFA WEATHER 1.4 • Obsidian Software Works
+// UFA WEATHER 1.4.1 • Obsidian Software Works
 // Replace code of the existing ufa-weather Worker. Keep BOT_TOKEN, ADMIN_ID,
 // WEBHOOK_SECRET and cron 30 2 * * *. Optional D1 binding: DB.
 const districts = [
@@ -9,12 +9,13 @@ const districts = [
 ];
 const B = {now:'🌤 Погода сейчас',daily:'📅 Сегодня',rank:'🏙 Сравнить районы',
   out:'🚶 Когда выйти',outAny:'🌙 В любое время',outDay:'☀️ Только днём',change:'📉 Что изменится',district:'📍 Мой район',
-  alerts:'🔔 Умные уведомления',alertsOn:'✅ Включить предупреждения',alertsOff:'🔕 Отключить предупреждения',all:'🌍 Все районы',settings:'⚙️ Сменить район',reset:'🌍 Без основного района',subscribe:'🔔 Подписаться',unsubscribe:'🔕 Отписаться',back:'⬅️ Главное меню'};
+  alerts:'🔔 Умные уведомления',alertsOn:'✅ Включить предупреждения',alertsOff:'🔕 Отключить предупреждения',all:'🌍 Все районы',settings:'⚙️ Сменить район',reset:'🌍 Без основного района',morning:'🌅 Утренний прогноз',morningOn:'✅ Включить на 07:30',morningOff:'🔕 Выключить утренний прогноз',subscribe:'🔔 Подписаться',unsubscribe:'🔕 Отписаться',back:'⬅️ Главное меню'};
 const source = '\n\n<a href="https://open-meteo.com/">Open-Meteo</a> · прогноз для одной точки района';
 const menu = env => ({keyboard:[[B.now,B.daily],[B.rank,B.out],[B.change,B.district],
-  [B.all,...(env.DB?[B.settings]:[])],...(env.DB?[[B.alerts],[B.subscribe,B.unsubscribe]]:[])],resize_keyboard:true,is_persistent:true});
+  [B.all,...(env.DB?[B.settings]:[])],...(env.DB?[[B.alerts],[B.morning]]:[])],resize_keyboard:true,is_persistent:true});
 const choices = {keyboard:[...districts.map(d=>['📍 '+d[0]]),[B.back]],resize_keyboard:true};
 const outingMenu = {keyboard:[[B.outDay,B.outAny],[B.back]],resize_keyboard:true};
+const morningMenu = {keyboard:[[B.morningOn],[B.morningOff],[B.back]],resize_keyboard:true};
 const alertMenu = {keyboard:[[B.alertsOn,B.alertsOff],[B.back]],resize_keyboard:true};
 const settingsMenu = {keyboard:[...districts.map(d=>['⭐ '+d[0]]),[B.reset],[B.back]],resize_keyboard:true};
 const num=Number.isFinite;
@@ -162,16 +163,29 @@ function selectDistrict(a,name){
   const found=a.find(x=>x.name===name);
   return found?[found]:a;
 }
-async function subscription(env,id,on){
-  if(String(id)===String(env.ADMIN_ID))return on?'Твоя ежедневная сводка уже включена.':'Твоя утренняя сводка включена в настройках сервера.';
-  if(!env.DB)return 'Подписки пока недоступны. Прогноз по кнопкам работает.';
-  await dbInit(env);
-  if(!on){await env.DB.prepare('DELETE FROM weather_subscribers WHERE chat_id=?').bind(String(id)).run();return '🔕 Утренняя рассылка отключена.';}
-  // Small initial audience keeps one scheduled run within the free Worker request budget.
-  await env.DB.prepare('INSERT OR IGNORE INTO weather_subscribers(chat_id) SELECT ? WHERE (SELECT COUNT(*) FROM weather_subscribers)<35').bind(String(id)).run();
-  const exists=await env.DB.prepare('SELECT chat_id FROM weather_subscribers WHERE chat_id=?').bind(String(id)).first();
-  return exists?'🔔 Подписка включена. Каждый день в 07:30 по Уфе. Отменить можно кнопкой «Отписаться».':
-    'Все 35 мест в тестовой рассылке заняты. Прогноз по кнопкам доступен.';
+async function morningInit(env){
+  await env.DB.prepare('CREATE TABLE IF NOT EXISTS weather_morning_optouts (chat_id TEXT PRIMARY KEY)').run();
+}
+async function morningSettings(env,id,mode){
+  const key=String(id),owner=key===String(env.ADMIN_ID);
+  if(!env.DB)return send(env,id,owner?'Утренний прогноз включён по расписанию. Настройки пока недоступны.':'Утренняя рассылка пока недоступна.');
+  try{
+    await dbInit(env);
+    if(owner)await morningInit(env);
+    if(mode==='on'){
+      if(owner)await env.DB.prepare('DELETE FROM weather_morning_optouts WHERE chat_id=?').bind(key).run();
+      else await env.DB.prepare('INSERT OR IGNORE INTO weather_subscribers(chat_id) SELECT ? WHERE (SELECT COUNT(*) FROM weather_subscribers)<35').bind(key).run();
+    }else if(mode==='off'){
+      if(owner)await env.DB.prepare('INSERT OR IGNORE INTO weather_morning_optouts(chat_id) VALUES(?)').bind(key).run();
+      else await env.DB.prepare('DELETE FROM weather_subscribers WHERE chat_id=?').bind(key).run();
+    }
+    const row=await env.DB.prepare(owner?'SELECT chat_id FROM weather_morning_optouts WHERE chat_id=?':'SELECT chat_id FROM weather_subscribers WHERE chat_id=?').bind(key).first();
+    const enabled=owner?!row:!!row;
+    const prefix=mode==='on'&&!enabled?'Пока все места заняты.\n\n':'';
+    return send(env,id,prefix+'<b>🌅 Утренний прогноз</b>\n'+(enabled?'✅ Включён':'🔕 Выключен')+
+      '\n\n'+(enabled?'Каждое утро в 07:30 по Уфе бот будет присылать прогноз.':'Сообщения по утрам не будут приходить.')+
+      '\nНа умные предупреждения это не влияет.',morningMenu);
+  }catch{return send(env,id,'Не удалось изменить настройку. Попробуй позже.',morningMenu);}
 }
 // Opt-in smart alerts. State is stored independently from the daily subscription.
 const ALERT_CRON='15,45 * * * *';
@@ -260,7 +274,7 @@ async function smartAlerts(event,env){
 async function handle(env,m){
   if(m?.chat?.type!=='private'||!Number.isSafeInteger(m.chat.id)||typeof m.text!=='string')return;
   const id=m.chat.id,txt=m.text.trim();
-  if(txt==='/version')return send(env,id,'<b>UFA WEATHER | 102</b>\nВерсия 1.4.0\n'+(env.DB?'Основной район, подписки и умные уведомления доступны.':'Сводка и прогнозы доступны. Сохранение района пока не подключено.'));
+  if(txt==='/version')return send(env,id,'<b>UFA WEATHER | 102</b>\nВерсия 1.4.1\n'+(env.DB?'Основной район, подписки и умные уведомления доступны.':'Сводка и прогнозы доступны. Сохранение района пока не подключено.'));
   if([B.alerts,'/alerts',B.alertsOn,B.alertsOff,'/alertson','/alertsoff'].includes(txt)){
     return alertSettings(env,id,[B.alertsOn,'/alertson'].includes(txt)?'on':[B.alertsOff,'/alertsoff'].includes(txt)?'off':'status');
   }
@@ -279,9 +293,8 @@ async function handle(env,m){
     }catch{return send(env,id,'Не удалось сохранить выбор. Попробуй позже.',settingsMenu);}
   }
   if(txt===B.back||txt==='/help'){return send(env,id,'<b>UFA WEATHER | 102</b>\nВыбери нужный прогноз.',menu(env));}
-  if([B.subscribe,'/subscribe',B.unsubscribe,'/unsubscribe'].includes(txt)){
-    try{return await send(env,id,await subscription(env,id,[B.subscribe,'/subscribe'].includes(txt)));}
-    catch{return send(env,id,'Не удалось изменить подписку. Попробуй позже.');}
+  if([B.morning,B.morningOn,B.morningOff,B.subscribe,B.unsubscribe,'/morning','/subscribe','/unsubscribe'].includes(txt)){
+    return morningSettings(env,id,[B.morningOn,B.subscribe,'/subscribe'].includes(txt)?'on':[B.morningOff,B.unsubscribe,'/unsubscribe'].includes(txt)?'off':'status');
   }
   const i=districts.findIndex(d=>txt==='📍 '+d[0]);
   const actions=[B.now,B.daily,B.rank,B.out,B.outAny,B.outDay,B.change,B.district,B.all,'/start','/weather','/today','/rank','/out','/changes','/district','/all'];
@@ -307,19 +320,26 @@ async function handle(env,m){
 export default {
   async scheduled(event,env){
     if(event?.cron===ALERT_CRON)return smartAlerts(event,env);
-    let a=null;
-    try{a=await weather();}catch{console.warn('Weather unavailable');}
-    const recipients=new Map([[String(env.ADMIN_ID),null]]);
+    const ownerId=String(env.ADMIN_ID);
+    const recipients=new Map([[ownerId,null]]);
     if(env.DB){
+      // Respect the owner's opt-out even if the preferences database is temporarily unavailable.
+      try{
+        await morningInit(env);
+        if(await env.DB.prepare('SELECT chat_id FROM weather_morning_optouts WHERE chat_id=?').bind(ownerId).first())recipients.delete(ownerId);
+      }catch{recipients.delete(ownerId);console.warn('Morning settings unavailable');}
       try{
         await dbInit(env);
-        const owner=await env.DB.prepare('SELECT district FROM weather_preferences WHERE chat_id=?').bind(String(env.ADMIN_ID)).first();
-        recipients.set(String(env.ADMIN_ID),owner?.district??null);
+        const owner=await env.DB.prepare('SELECT district FROM weather_preferences WHERE chat_id=?').bind(ownerId).first();
+        if(recipients.has(ownerId))recipients.set(ownerId,owner?.district??null);
         const {results}=await env.DB.prepare('SELECT s.chat_id,p.district FROM weather_subscribers s LEFT JOIN weather_preferences p ON p.chat_id=s.chat_id LIMIT 35').all();
-        for(const x of results)recipients.set(x.chat_id,x.district);
+        for(const x of results)if(x.chat_id!==ownerId)recipients.set(x.chat_id,x.district);
       }catch{console.warn('Subscriber database unavailable');}
     }
     const ids=[...recipients];
+    if(!ids.length)return;
+    let a=null;
+    try{a=await weather();}catch{console.warn('Weather unavailable');}
     for(let i=0;i<ids.length;i+=5){
       await Promise.allSettled(ids.slice(i,i+5).map(([id,d])=>send(env,id,a?report(selectDistrict(a,d),true):'Не удалось получить утренний прогноз.')));
     }
@@ -328,7 +348,7 @@ export default {
     const u=new URL(req.url);
     const reply=(s,status=200)=>new Response(s,{status,headers:{'Content-Type':'text/plain;charset=utf-8','Cache-Control':'no-store'}});
     if(!env.BOT_TOKEN||!/^\d+$/.test(env.ADMIN_ID||'')||!/^[-_a-zA-Z0-9]{24,128}$/.test(env.WEBHOOK_SECRET||''))return reply('Проверь настройки Worker',503);
-    if(u.pathname==='/'&&req.method==='GET')return new Response('<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><h2>Погода в Уфе 1.4</h2><form method=post action="/setup"><input type=password name=key placeholder="WEBHOOK_SECRET" required><button>Подключить Telegram</button></form>',{headers:{'Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
+    if(u.pathname==='/'&&req.method==='GET')return new Response('<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><h2>Погода в Уфе 1.4.1</h2><form method=post action="/setup"><input type=password name=key placeholder="WEBHOOK_SECRET" required><button>Подключить Telegram</button></form>',{headers:{'Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
     if(req.method!=='POST')return reply('Нет страницы',404);
     if(u.pathname==='/setup'){
       if((await req.formData()).get('key')!==env.WEBHOOK_SECRET)return reply('Неверный секрет',403);
@@ -343,6 +363,7 @@ export default {
 };
 // Source: Open-Meteo, noncommercial free tier. Forecasts are model-derived.
 // D1 is optional. No need to reconnect webhook or change existing secrets / cron.
+
 
 
 

@@ -24,7 +24,7 @@ for(const [cmd,expected] of [['/start','Ощущается'],['📅 Сегодн
  assert.ok(messages.at(-1).text.length<4096);
 }
 assert.equal(calls,1);
-await req('/subscribe');assert.match(messages.at(-1).text,/Подписка включена/);
+await req('/subscribe');assert.match(messages.at(-1).text,/Включён/);
 await req('/subscribe');assert.equal(db.prepare('SELECT COUNT(*) n FROM weather_subscribers').get().n,1);
 await worker.scheduled({},env);assert.deepEqual(messages.slice(-2).map(x=>String(x.chat_id)).sort(),['42','99']);
 await req('/unsubscribe');assert.equal(db.prepare('SELECT COUNT(*) n FROM weather_subscribers').get().n,0);
@@ -64,7 +64,7 @@ await req('🌍 Без основного района',99);
 await req('/weather',99);
 assert.match(messages.at(-1).text,/Кировский/);
 await req('/version',99);
-assert.match(messages.at(-1).text,/1\.4\.0/);
+assert.match(messages.at(-1).text,/1\.4\.1/);
 console.log('PASS: primary district selection, user isolation, forecasts, whole city, ranking, personalized cron, reset, version.');
 
 
@@ -120,3 +120,25 @@ assert.match(messages.at(-1).text,/сегодня в 02:00/);
 await nightReq('☀️ Только днём');
 assert.match(messages.at(-1).text,/сегодня в 10:00/);
 console.log('PASS: plain language, daylight window, all-hours option, no technical explanation, cold-weather note.');
+
+
+await req('/start',42);
+assert.ok(messages.at(-1).reply_markup.keyboard.flat().includes('🌅 Утренний прогноз'));
+assert.ok(!messages.at(-1).reply_markup.keyboard.flat().includes('🔔 Подписаться'));
+await req('🌅 Утренний прогноз',42);
+assert.match(messages.at(-1).text,/Включён/);
+await req('🔕 Выключить утренний прогноз',42);
+assert.match(messages.at(-1).text,/Выключен/);
+const iOff=messages.length;
+await worker.scheduled({cron:'30 2 * * *'},env);
+assert.deepEqual(messages.slice(iOff).map(x=>String(x.chat_id)),['99']);
+await req('✅ Включить на 07:30',42);
+assert.match(messages.at(-1).text,/Включён/);
+const iOn=messages.length;
+await worker.scheduled({cron:'30 2 * * *'},env);
+assert.deepEqual(messages.slice(iOn).map(x=>String(x.chat_id)).sort(),['42','99']);
+await req('🔕 Отписаться',42);assert.match(messages.at(-1).text,/Выключен/);
+await req('🔔 Подписаться',42);assert.match(messages.at(-1).text,/Включён/);
+await req('🌅 Утренний прогноз',99);assert.match(messages.at(-1).text,/Включён/);
+assert.equal(db.prepare('SELECT COUNT(*) n FROM weather_alert_subscribers').get().n,1);
+console.log('PASS: clear morning menu, owner can disable/re-enable, other subscribers unchanged, legacy buttons, smart alerts independent.');
