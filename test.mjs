@@ -13,7 +13,7 @@ global.fetch=async (url,opts)=>{
  assert.match(q.get('hourly'),/precipitation_probability/);
  return Response.json(Array.from({length:7},(_,i)=>({current:{time:'2026-12-31T07:30',temperature_2m:-5-i,weather_code:3,is_day:1,apparent_temperature:-9-i,wind_speed_10m:3},
  daily:{temperature_2m_min:[-10],temperature_2m_max:[-2],precipitation_probability_max:[70],weather_code:[71]},
- hourly:{time:Array.from({length:24},(_,j)=>'2026-12-31T'+String(j).padStart(2,'0')+':00'),temperature_2m:Array.from({length:24},(_,j)=>-j),apparent_temperature:Array(24).fill(-10),precipitation_probability:Array(24).fill(10),precipitation:Array(24).fill(0),wind_gusts_10m:Array(24).fill(5),weather_code:Array(24).fill(3)}})));
+ hourly:{time:Array.from({length:24},(_,j)=>'2026-12-31T'+String(j).padStart(2,'0')+':00'),temperature_2m:Array.from({length:24},(_,j)=>-j),apparent_temperature:Array(24).fill(-10),precipitation_probability:Array.from({length:24},(_,j)=>i===0&&j===8?80:10),precipitation:Array.from({length:24},(_,j)=>i===0&&j===8?1:0),wind_gusts_10m:Array.from({length:24},(_,j)=>i===0&&j===9?17:5),weather_code:Array.from({length:24},(_,j)=>i===0&&j===8?71:3)}})));
 }
 const req=(text,id=99,key=env.WEBHOOK_SECRET,e=env)=>worker.fetch(new Request('https://example.org/telegram',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':key},body:JSON.stringify({message:{chat:{id,type:'private'},text}})}),e);
 assert.equal((await req('/start',42,'z')).status,403);
@@ -63,5 +63,43 @@ await req('🌍 Без основного района',99);
 await req('/weather',99);
 assert.match(messages.at(-1).text,/Кировский/);
 await req('/version',99);
-assert.match(messages.at(-1).text,/1\.2\.0/);
+assert.match(messages.at(-1).text,/1\.3\.0/);
 console.log('PASS: primary district selection, user isolation, forecasts, whole city, ranking, personalized cron, reset, version.');
+
+
+const alertEvent={cron:'15,45 * * * *',scheduledTime:Date.parse('2026-12-31T02:45:00Z')};
+await req('⭐ Дёмский',99);
+await req('⭐ Кировский',100);
+await req('/alerts',99);assert.match(messages.at(-1).text,/выключены/);
+await worker.scheduled(alertEvent,env);
+assert.match(messages.at(-1).text,/выключены/);
+await req('/alertson',99);assert.match(messages.at(-1).text,/включены/);
+await req('/alertson',100);
+const before=messages.length;
+await worker.scheduled(alertEvent,env);
+assert.equal(messages.length,before+1);
+const notice=messages.at(-1);
+assert.equal(String(notice.chat_id),'99');
+assert.match(notice.text,/Дёмский/);
+assert.match(notice.text,/возможен снег/);
+assert.match(notice.text,/порывы до 17 м\/с/);
+assert.match(notice.text,/похолодание/);
+assert.doesNotMatch(notice.text,/Кировский/);
+assert.equal(notice.reply_markup,undefined);
+assert.equal(notice.disable_notification,undefined);
+assert.ok(notice.text.length<4096);
+await worker.scheduled({...alertEvent,scheduledTime:alertEvent.scheduledTime+30*60*1000},env);
+assert.equal(messages.length,before+1,'Duplicate suppressed');
+assert.ok(db.prepare('SELECT state FROM weather_alert_subscribers WHERE chat_id=?').get('99').state.includes('Дёмский|snow'));
+await worker.scheduled({...alertEvent,scheduledTime:Date.parse('2026-12-31T19:45:00Z')},env);
+assert.equal(messages.length,before+2);
+assert.equal(messages.at(-1).disable_notification,true);
+await req('/alertsoff',99);
+assert.match(messages.at(-1).text,/выключены/);
+const after=messages.length;
+await worker.scheduled({...alertEvent,scheduledTime:alertEvent.scheduledTime+24*60*60*1000},env);
+assert.equal(messages.length,after);
+assert.equal(db.prepare('SELECT COUNT(*) n FROM weather_alert_subscribers').get().n,1);
+await worker.scheduled({cron:'30 2 * * *'},env);
+assert.match(messages.at(-1).text,/сегодня/);
+console.log('PASS: opt-in, district filtering, snow/wind/cooling, no repeated alerts, quiet hours, opt-out, existing morning cron.');

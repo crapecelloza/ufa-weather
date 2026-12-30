@@ -4,7 +4,7 @@ compatibility_date = "2025-12-01"
 keep_vars = true
 
 [triggers]
-crons = ["30 2 * * *"]
+crons = ["30 2 * * *", "15,45 * * * *"]
 
 [[d1_databases]]
 binding = "DB"
