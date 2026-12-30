@@ -138,6 +138,7 @@ async function subscription(env,id,on){
 async function handle(env,m){
   if(m?.chat?.type!=='private'||!Number.isSafeInteger(m.chat.id)||typeof m.text!=='string')return;
   const id=m.chat.id,txt=m.text.trim();
+  if(txt==='/version')return send(env,id,'<b>UFA WEATHER | 102</b>\nВерсия 1.1.0\n'+(env.DB?'Утренние подписки доступны.':'Утренняя рассылка подключена для владельца.'));
   if(txt===B.district||txt==='/district'){return send(env,id,'Выбери район.',choices);}
   if(txt===B.back||txt==='/help'){return send(env,id,'<b>UFA WEATHER | 102</b>\nВыбери нужный прогноз.',menu(env));}
   if([B.subscribe,'/subscribe',B.unsubscribe,'/unsubscribe'].includes(txt)){
