@@ -5,20 +5,21 @@ const db=new DatabaseSync(':memory:');
 const DB={prepare(sql){const stmt=db.prepare(sql);let params=[];return {bind(...v){params=v;return this;},async run(){return stmt.run(...params);},async first(){return stmt.get(...params);},async all(){return {results:stmt.all(...params)};}};}};
 const env={BOT_TOKEN:'fake',ADMIN_ID:'42',WEBHOOK_SECRET:'x'.repeat(32),DB};
 let messages=[],calls=0;
+let fixtureTime='2026-12-31T07:30';
 global.fetch=async (url,opts)=>{
  if(url.includes('telegram.org')){messages.push(JSON.parse(opts.body)); return Response.json({ok:true})}
  calls++;
  const q=new URL(url).searchParams;
  assert.equal(q.get('latitude').split(',').length,7);
  assert.match(q.get('hourly'),/precipitation_probability/);
- return Response.json(Array.from({length:7},(_,i)=>({current:{time:'2026-12-31T07:30',temperature_2m:-5-i,weather_code:3,is_day:1,apparent_temperature:-9-i,wind_speed_10m:3},
+ return Response.json(Array.from({length:7},(_,i)=>({current:{time:fixtureTime,temperature_2m:-5-i,weather_code:3,is_day:1,apparent_temperature:-9-i,wind_speed_10m:3},
  daily:{temperature_2m_min:[-10],temperature_2m_max:[-2],precipitation_probability_max:[70],weather_code:[71]},
  hourly:{time:Array.from({length:24},(_,j)=>'2026-12-31T'+String(j).padStart(2,'0')+':00'),temperature_2m:Array.from({length:24},(_,j)=>-j),apparent_temperature:Array(24).fill(-10),precipitation_probability:Array.from({length:24},(_,j)=>i===0&&j===8?80:10),precipitation:Array.from({length:24},(_,j)=>i===0&&j===8?1:0),wind_gusts_10m:Array.from({length:24},(_,j)=>i===0&&j===9?17:5),weather_code:Array.from({length:24},(_,j)=>i===0&&j===8?71:3)}})));
 }
 const req=(text,id=99,key=env.WEBHOOK_SECRET,e=env)=>worker.fetch(new Request('https://example.org/telegram',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':key},body:JSON.stringify({message:{chat:{id,type:'private'},text}})}),e);
 assert.equal((await req('/start',42,'z')).status,403);
 assert.equal(messages.length,0);
-for(const [cmd,expected] of [['/start','Ощущается'],['📅 Сегодня','вероятность осадков'],['🏙 Сравнить районы','Разница'],['🚶 Когда выйти','осадки 10%'],['📉 Что изменится','⬇️'],['📍 Мой район','Выбери основной район'],['📍 Кировский','Ближайшие 8 часов']]){
+for(const [cmd,expected] of [['/start','Ощущается'],['📅 Сегодня','шанс дождя или снега'],['🏙 Сравнить районы','Разница'],['🚶 Когда выйти','Дождь или снег маловероятны'],['📉 Что изменится','⬇️'],['📍 Мой район','Выбери основной район'],['📍 Кировский','Ближайшие 8 часов']]){
  await req(cmd);assert.ok(messages.at(-1).text.includes(expected),cmd);assert.equal(messages.at(-1).chat_id,99);
  assert.ok(messages.at(-1).text.length<4096);
 }
@@ -63,7 +64,7 @@ await req('🌍 Без основного района',99);
 await req('/weather',99);
 assert.match(messages.at(-1).text,/Кировский/);
 await req('/version',99);
-assert.match(messages.at(-1).text,/1\.3\.0/);
+assert.match(messages.at(-1).text,/1\.4\.0/);
 console.log('PASS: primary district selection, user isolation, forecasts, whole city, ranking, personalized cron, reset, version.');
 
 
@@ -82,7 +83,7 @@ const notice=messages.at(-1);
 assert.equal(String(notice.chat_id),'99');
 assert.match(notice.text,/Дёмский/);
 assert.match(notice.text,/возможен снег/);
-assert.match(notice.text,/порывы до 17 м\/с/);
+assert.match(notice.text,/сильный ветер до 17 м\/с/);
 assert.match(notice.text,/похолодание/);
 assert.doesNotMatch(notice.text,/Кировский/);
 assert.equal(notice.reply_markup,undefined);
@@ -103,3 +104,19 @@ assert.equal(db.prepare('SELECT COUNT(*) n FROM weather_alert_subscribers').get(
 await worker.scheduled({cron:'30 2 * * *'},env);
 assert.match(messages.at(-1).text,/сегодня/);
 console.log('PASS: opt-in, district filtering, snow/wind/cooling, no repeated alerts, quiet hours, opt-out, existing morning cron.');
+
+
+fixtureTime='2026-12-31T01:45';
+const {default:nightWorker}=await import('./worker.js?night');
+const nightReq=async text=>nightWorker.fetch(new Request('https://example.org/telegram',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':env.WEBHOOK_SECRET},body:JSON.stringify({message:{chat:{id:99,type:'private'},text}})}),env);
+await nightReq('⭐ Дёмский');
+await nightReq('🚶 Когда выйти');
+assert.match(messages.at(-1).text,/сегодня в 10:00/);
+assert.match(messages.at(-1).text,/На улице мороз/);
+assert.doesNotMatch(messages.at(-1).text,/Критерии|≤|модельный/);
+assert.ok(messages.at(-1).reply_markup.keyboard.flat().includes('🌙 В любое время'));
+await nightReq('🌙 В любое время');
+assert.match(messages.at(-1).text,/сегодня в 02:00/);
+await nightReq('☀️ Только днём');
+assert.match(messages.at(-1).text,/сегодня в 10:00/);
+console.log('PASS: plain language, daylight window, all-hours option, no technical explanation, cold-weather note.');

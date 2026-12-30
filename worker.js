@@ -1,4 +1,4 @@
-// UFA WEATHER 1.3 • Obsidian Software Works
+// UFA WEATHER 1.4 • Obsidian Software Works
 // Replace code of the existing ufa-weather Worker. Keep BOT_TOKEN, ADMIN_ID,
 // WEBHOOK_SECRET and cron 30 2 * * *. Optional D1 binding: DB.
 const districts = [
@@ -8,12 +8,13 @@ const districts = [
   ['Советский',54.742,55.986]
 ];
 const B = {now:'🌤 Погода сейчас',daily:'📅 Сегодня',rank:'🏙 Сравнить районы',
-  out:'🚶 Когда выйти',change:'📉 Что изменится',district:'📍 Мой район',
+  out:'🚶 Когда выйти',outAny:'🌙 В любое время',outDay:'☀️ Только днём',change:'📉 Что изменится',district:'📍 Мой район',
   alerts:'🔔 Умные уведомления',alertsOn:'✅ Включить предупреждения',alertsOff:'🔕 Отключить предупреждения',all:'🌍 Все районы',settings:'⚙️ Сменить район',reset:'🌍 Без основного района',subscribe:'🔔 Подписаться',unsubscribe:'🔕 Отписаться',back:'⬅️ Главное меню'};
-const source = '\n\n<a href="https://open-meteo.com/">Open-Meteo</a> · модельный прогноз по одной точке района';
+const source = '\n\n<a href="https://open-meteo.com/">Open-Meteo</a> · прогноз для одной точки района';
 const menu = env => ({keyboard:[[B.now,B.daily],[B.rank,B.out],[B.change,B.district],
   [B.all,...(env.DB?[B.settings]:[])],...(env.DB?[[B.alerts],[B.subscribe,B.unsubscribe]]:[])],resize_keyboard:true,is_persistent:true});
 const choices = {keyboard:[...districts.map(d=>['📍 '+d[0]]),[B.back]],resize_keyboard:true};
+const outingMenu = {keyboard:[[B.outDay,B.outAny],[B.back]],resize_keyboard:true};
 const alertMenu = {keyboard:[[B.alertsOn,B.alertsOff],[B.back]],resize_keyboard:true};
 const settingsMenu = {keyboard:[...districts.map(d=>['⭐ '+d[0]]),[B.reset],[B.back]],resize_keyboard:true};
 const num=Number.isFinite;
@@ -23,11 +24,11 @@ const speed=t=>num(t)?Math.round(t)+' м/с':'—';
 const hour=t=>typeof t==='string'?t.slice(11,16):'—';
 function sky(c,day=true) {
   if(c===0) return day?'☀️ ясно':'🌙 ясно';
-  if(c===1) return '🌤 малооблачно';
-  if(c===2) return '⛅ переменная облачность';
+  if(c===1) return '🌤 немного облаков';
+  if(c===2) return '⛅ облачно с прояснениями';
   if(c===3) return '☁️ пасмурно';
   if([45,48].includes(c)) return '🌫 туман';
-  if([56,57,66,67].includes(c)) return '🧊 ледяные осадки';
+  if([56,57,66,67].includes(c)) return '🧊 ледяной дождь или морось';
   if([51,53,55].includes(c)) return '🌧 морось';
   if([61,63,65,80,81,82].includes(c)) return '🌧 дождь';
   if([71,73,75,77,85,86].includes(c)) return '❄️ снег';
@@ -66,7 +67,7 @@ function report(a,daily=false){
   return '<b>Уфа • '+t.slice(8,10)+'.'+t.slice(5,7)+' • '+(daily?'сегодня':hour(t))+'</b>\n\n'+a.map(x=>{
     const c=x.current,d=x.daily;
     if(daily)return '<b>'+x.name+'</b> '+temp(d?.temperature_2m_min?.[0])+' … '+temp(d?.temperature_2m_max?.[0])+
-      '\n'+sky(d?.weather_code?.[0])+' · вероятность осадков до '+pct(d?.precipitation_probability_max?.[0]);
+      '\n'+sky(d?.weather_code?.[0])+' · шанс дождя или снега до '+pct(d?.precipitation_probability_max?.[0]);
     return '<b>'+x.name+'</b> '+temp(c.temperature_2m)+'  '+sky(c.weather_code,c.is_day===1)+'\nОщущается '+temp(c.apparent_temperature)+' · ветер '+speed(c.wind_speed_10m);
   }).join('\n\n')+source;
 }
@@ -76,19 +77,36 @@ function ranking(a){
   const warm=sorted[0],cold=sorted.at(-1),delta=warm.current.temperature_2m-cold.current.temperature_2m;
   return '<b>🏙 Сравнение районов • '+hour(a[0].current.time)+'</b>\n\n'+sorted.map((x,i)=>
     (i+1)+'. '+x.name+' — '+temp(x.current.temperature_2m)+' (ощущается '+temp(x.current.apparent_temperature)+')').join('\n')+
-    '\n\n'+(delta<1?'Температура почти одинаковая во всех доступных точках.':
-      'Разница между самой тёплой и холодной точками — '+delta.toFixed(1)+'°C.')+source;
+    '\n\n'+(delta<1?'По прогнозу во всех районах почти одинаковая температура.':
+      'Разница температур по городу — '+delta.toFixed(1)+'°C.')+source;
 }
-function outing(a){
-  return '<b>🚶 Когда лучше выйти</b>\nБлижайшие 12 часов. Прогноз по выбранным районам.\n\n'+a.map(x=>{
-    const hs=nextHours(x,12).filter(h=>[h.feel,h.p,h.pr,h.gust].every(num));
-    // A one-hour forecast starts at its displayed local time. Avoid known severe weather codes.
+function when(t,now){
+  if(typeof t!=='string')return '—';
+  if(t.slice(0,10)===now.slice(0,10))return 'сегодня в '+hour(t);
+  const next=new Date(now.slice(0,10)+'T00:00:00Z');next.setUTCDate(next.getUTCDate()+1);
+  if(t.slice(0,10)===next.toISOString().slice(0,10))return 'завтра в '+hour(t);
+  return t.slice(8,10)+'.'+t.slice(5,7)+' в '+hour(t);
+}
+function windWords(gust){
+  if(!num(gust))return 'нет данных о ветре';
+  if(gust<=5)return 'слабый ветер';
+  if(gust<=10)return 'умеренный ветер';
+  return 'ветрено';
+}
+function outing(a,any=false){
+  return '<b>🚶 Когда лучше выйти</b>\n'+(any?'В течение ближайших 24 часов.':'Днём, с 08:00 до 21:00.')+'\n\n'+a.map(x=>{
+    const hours=nextHours(x,24).filter(h=>any||(+h.t.slice(11,13)>=8&&+h.t.slice(11,13)<21));
+    const hs=hours.filter(h=>[h.feel,h.p,h.pr,h.gust].every(num));
+    // Keep the existing weather filters and select a comfortable forecast hour.
     const options=hs.filter(h=>h.p<=30&&h.pr<=0.1&&h.gust<=12&&h.feel>=-25&&h.feel<=32&&![56,57,66,67,95,96,99].includes(h.code));
     options.sort((x,y)=>(x.p-y.p)|| (Math.abs(x.feel-16)-Math.abs(y.feel-16)) || (x.gust-y.gust));
     const h=options[0];
-    return '<b>'+x.name+'</b>\n'+(h?hour(h.t)+' · ощущается '+temp(h.feel)+' · осадки '+pct(h.p)+' · порывы '+speed(h.gust):
-      hs.length?'Подходящего часа по заданным критериям не найдено.':'Мало данных.');
-  }).join('\n\n')+'\n\nКритерии: вероятность осадков ≤30%, слабые осадки, порывы ≤12 м/с, ощущаемая температура от −25 до +32°C. Это ориентир, а не гарантия комфортной или безопасной погоды.'+source;
+    if(!h)return '<b>'+x.name+'</b>\n'+(hs.length?'Удобного времени по прогнозу пока нет.':'Пока мало данных.');
+    return '<b>'+x.name+'</b>\n🕒 '+when(h.t,x.current.time)+'\n🌡 Ощущается '+temp(h.feel)+'\n'+
+      (h.p<=10?'☁️ Дождь или снег маловероятны ('+pct(h.p)+')':'🌦 Шанс дождя или снега '+pct(h.p))+
+      '\n💨 '+windWords(h.gust)+' (до '+speed(h.gust)+')'+
+      (h.feel<=-10?'\n🧣 На улице мороз. Одевайся теплее.':h.feel>=28?'\n☀️ На улице жарко.':'');
+  }).join('\n\n')+'\n\nПогода может измениться.'+source;
 }
 function changes(a){
   const lines=a.map(x=>{
@@ -97,22 +115,22 @@ function changes(a){
     const current=x.current.temperature_2m;
     const min=hs.reduce((a,b)=>a.temp<=b.temp?a:b),max=hs.reduce((a,b)=>a.temp>=b.temp?a:b);
     const events=[];
-    if(num(current)&&current-min.temp>=5)events.push('⬇️ до '+temp(min.temp)+' к '+hour(min.t));
-    if(num(current)&&max.temp-current>=5)events.push('⬆️ до '+temp(max.temp)+' к '+hour(max.t));
+    if(num(current)&&current-min.temp>=5)events.push('⬇️ Похолодает до '+temp(min.temp)+' — '+when(min.t,x.current.time));
+    if(num(current)&&max.temp-current>=5)events.push('⬆️ Потеплеет до '+temp(max.temp)+' — '+when(max.t,x.current.time));
     const rain=hs.find(h=>num(h.p)&&h.p>=60&&num(h.pr)&&h.pr>0);
-    if(rain)events.push('🌧 возможны осадки с '+hour(rain.t)+' ('+pct(rain.p)+') · '+sky(rain.code));
+    if(rain)events.push('🌧 Возможны дождь или снег — '+when(rain.t,x.current.time)+' ('+pct(rain.p)+') · '+sky(rain.code));
     const wind=hs.find(h=>num(h.gust)&&h.gust>=15);
-    if(wind)events.push('💨 порывы до '+speed(wind.gust)+' к '+hour(wind.t));
-    return '<b>'+x.name+'</b>\n'+(events.length?events.join('\n'):'Резких изменений по выбранным критериям не ожидается.');
+    if(wind)events.push('💨 Сильный ветер до '+speed(wind.gust)+' — '+when(wind.t,x.current.time));
+    return '<b>'+x.name+'</b>\n'+(events.length?events.join('\n'):'По прогнозу резких перемен не будет.');
   });
   return '<b>📉 Что изменится за 12 часов</b>\n\n'+lines.join('\n\n')+
-    '\n\nЭто предупреждения по прогнозу, не официальные оповещения МЧС.'+source;
+    '\n\nПогода может измениться. Официальные предупреждения выпускает МЧС.'+source;
 }
 function detail(x){
   const hs=nextHours(x,8);
   return '<b>📍 '+x.name+' район</b>\n'+temp(x.current.temperature_2m)+' · '+sky(x.current.weather_code,x.current.is_day===1)+
     '\nОщущается '+temp(x.current.apparent_temperature)+'\n\n<b>Ближайшие 8 часов</b>\n'+hs.map(h=>
-      hour(h.t)+' · '+temp(h.temp)+' · '+sky(h.code)+' · осадки '+pct(h.p)).join('\n')+source;
+      hour(h.t)+' · '+temp(h.temp)+' · '+sky(h.code)+' · шанс дождя или снега '+pct(h.p)).join('\n')+source;
 }
 async function tg(env,method,data){
   const r=await fetch('https://api.telegram.org/bot'+env.BOT_TOKEN+'/'+method,{method:'POST',
@@ -145,7 +163,7 @@ function selectDistrict(a,name){
   return found?[found]:a;
 }
 async function subscription(env,id,on){
-  if(String(id)===String(env.ADMIN_ID))return on?'Твоя ежедневная сводка уже включена.':'У владельца рассылка управляется расписанием Worker.';
+  if(String(id)===String(env.ADMIN_ID))return on?'Твоя ежедневная сводка уже включена.':'Твоя утренняя сводка включена в настройках сервера.';
   if(!env.DB)return 'Подписки пока недоступны. Прогноз по кнопкам работает.';
   await dbInit(env);
   if(!on){await env.DB.prepare('DELETE FROM weather_subscribers WHERE chat_id=?').bind(String(id)).run();return '🔕 Утренняя рассылка отключена.';}
@@ -173,10 +191,10 @@ async function alertSettings(env,id,mode){
       await env.DB.prepare('DELETE FROM weather_alert_subscribers WHERE chat_id=?').bind(key).run();
     }
     const row=await env.DB.prepare('SELECT chat_id FROM weather_alert_subscribers WHERE chat_id=?').bind(key).first();
-    const prefix=mode==='on'&&!row?'Пока все места в тестовой рассылке заняты.\n\n':'';
+    const prefix=mode==='on'&&!row?'Пока все места заняты.\n\n':'';
     return send(env,id,prefix+'<b>🔔 Умные уведомления</b>\nСтатус: '+(row?'включены ✅':'выключены')+
-      '\n\nПроверка прогноза каждые 30 минут. Предупреждения на ближайшие 3 часа по основному району, либо по всем районам, если он не выбран.\n'+
-      '• Дождь или снег с вероятностью от 60%\n• Ледяные осадки и гроза\n• Порывы ветра от 15 м/с\n• Изменение температуры от 5°C\n\nПовторы одного типа в том же районе не чаще раза в 6 часов. С 23:00 до 07:00 по Уфе сообщения без звука. Утренняя сводка управляется отдельно.',alertMenu);
+      '\n\nБот проверяет погоду каждые 30 минут. Сообщит заранее, если в ближайшие 3 часа ожидаются:\n'+
+      '• Дождь или снег\n• Ледяной дождь или гроза\n• Сильный ветер\n• Резкое потепление или похолодание\n\nЕсли выбран район, уведомления будут по нему. Одинаковые предупреждения — не чаще раза в 6 часов. Ночью с 23:00 до 07:00 — без звука. Утренний прогноз работает отдельно.',alertMenu);
   }catch{return send(env,id,'Не удалось изменить настройки уведомлений. Попробуй позже.',menu(env));}
 }
 function forecastEvents(x){
@@ -187,9 +205,9 @@ function forecastEvents(x){
   const precip=h=>num(h.p)&&h.p>=60&&num(h.pr)&&h.pr>0;
   add('snow',hs.find(h=>snow.includes(h.code)&&precip(h)),h=>'❄️ возможен снег ('+pct(h.p)+')');
   add('rain',hs.find(h=>rain.includes(h.code)&&precip(h)),h=>'🌧 возможен дождь ('+pct(h.p)+')');
-  add('ice',hs.find(h=>ice.includes(h.code)),()=> '🧊 возможны ледяные осадки');
+  add('ice',hs.find(h=>ice.includes(h.code)),()=> '🧊 возможен ледяной дождь');
   add('storm',hs.find(h=>storm.includes(h.code)),()=> '⛈ возможна гроза');
-  add('wind',hs.find(h=>num(h.gust)&&h.gust>=15),h=>'💨 порывы до '+speed(h.gust));
+  add('wind',hs.find(h=>num(h.gust)&&h.gust>=15),h=>'💨 сильный ветер до '+speed(h.gust));
   const current=x.current.temperature_2m;
   if(num(current)){
     add('cold',hs.find(h=>num(h.temp)&&current-h.temp>=5),h=>'⬇️ похолодание с '+temp(current)+' до '+temp(h.temp));
@@ -200,9 +218,9 @@ function forecastEvents(x){
 function alertText(events){
   const groups=new Map();
   for(const e of events){if(!groups.has(e.district))groups.set(e.district,[]);groups.get(e.district).push(e);}
-  return '<b>⚠️ Погодное уведомление | Уфа</b>\nВозможные изменения в ближайшие 3 часа.\n\n'+
+  return '<b>⚠️ Погодное уведомление | Уфа</b>\nВ ближайшие 3 часа может измениться погода.\n\n'+
     [...groups].map(([d,es])=>'<b>'+d+'</b>\n'+es.map(e=>hour(e.time)+' · '+e.desc).join('\n')).join('\n\n')+
-    '\n\nЭто модельный прогноз, а не официальное предупреждение МЧС.'+source;
+    '\n\nЭто прогноз. Официальные предупреждения выпускает МЧС.'+source;
 }
 async function smartAlerts(event,env){
   if(!env.DB)return;
@@ -242,7 +260,7 @@ async function smartAlerts(event,env){
 async function handle(env,m){
   if(m?.chat?.type!=='private'||!Number.isSafeInteger(m.chat.id)||typeof m.text!=='string')return;
   const id=m.chat.id,txt=m.text.trim();
-  if(txt==='/version')return send(env,id,'<b>UFA WEATHER | 102</b>\nВерсия 1.3.0\n'+(env.DB?'Основной район, подписки и умные уведомления доступны.':'Сводка и прогнозы доступны. Сохранение района пока не подключено.'));
+  if(txt==='/version')return send(env,id,'<b>UFA WEATHER | 102</b>\nВерсия 1.4.0\n'+(env.DB?'Основной район, подписки и умные уведомления доступны.':'Сводка и прогнозы доступны. Сохранение района пока не подключено.'));
   if([B.alerts,'/alerts',B.alertsOn,B.alertsOff,'/alertson','/alertsoff'].includes(txt)){
     return alertSettings(env,id,[B.alertsOn,'/alertson'].includes(txt)?'on':[B.alertsOff,'/alertsoff'].includes(txt)?'off':'status');
   }
@@ -266,7 +284,7 @@ async function handle(env,m){
     catch{return send(env,id,'Не удалось изменить подписку. Попробуй позже.');}
   }
   const i=districts.findIndex(d=>txt==='📍 '+d[0]);
-  const actions=[B.now,B.daily,B.rank,B.out,B.change,B.district,B.all,'/start','/weather','/today','/rank','/out','/changes','/district','/all'];
+  const actions=[B.now,B.daily,B.rank,B.out,B.outAny,B.outDay,B.change,B.district,B.all,'/start','/weather','/today','/rank','/out','/changes','/district','/all'];
   if(i<0&&!actions.includes(txt))return;
   let primary=null, text;
   if(env.DB)try{primary=await preferred(env,id);}catch{console.warn('Preferences unavailable');}
@@ -279,12 +297,12 @@ async function handle(env,m){
     else if([B.district,'/district'].includes(txt))text=detail(selected[0]);
     else if([B.rank,'/rank'].includes(txt))text=ranking(a);
     else if([B.all,'/all'].includes(txt))text=report(a);
-    else if([B.out,'/out'].includes(txt))text=outing(selected);
+    else if([B.out,B.outDay,B.outAny,'/out'].includes(txt))text=outing(selected,txt===B.outAny);
     else if([B.change,'/changes'].includes(txt))text=changes(selected);
     else text=report(selected,[B.daily,'/today'].includes(txt));
     if(txt==='/start'&&env.DB&&!primary)text+='\n\n📍 Укажи основной район через кнопку «Мой район».';
   }catch{text='Не удалось получить прогноз. Попробуй ещё раз через пару минут.';}
-  return send(env,id,text,i>=0?choices:menu(env));
+  return send(env,id,text,i>=0?choices:[B.out,B.outDay,B.outAny,'/out'].includes(txt)?outingMenu:menu(env));
 }
 export default {
   async scheduled(event,env){
@@ -310,7 +328,7 @@ export default {
     const u=new URL(req.url);
     const reply=(s,status=200)=>new Response(s,{status,headers:{'Content-Type':'text/plain;charset=utf-8','Cache-Control':'no-store'}});
     if(!env.BOT_TOKEN||!/^\d+$/.test(env.ADMIN_ID||'')||!/^[-_a-zA-Z0-9]{24,128}$/.test(env.WEBHOOK_SECRET||''))return reply('Проверь настройки Worker',503);
-    if(u.pathname==='/'&&req.method==='GET')return new Response('<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><h2>Погода в Уфе 1.3</h2><form method=post action="/setup"><input type=password name=key placeholder="WEBHOOK_SECRET" required><button>Подключить Telegram</button></form>',{headers:{'Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
+    if(u.pathname==='/'&&req.method==='GET')return new Response('<meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><h2>Погода в Уфе 1.4</h2><form method=post action="/setup"><input type=password name=key placeholder="WEBHOOK_SECRET" required><button>Подключить Telegram</button></form>',{headers:{'Content-Type':'text/html;charset=utf-8','Content-Security-Policy':"default-src 'none'; form-action 'self'; frame-ancestors 'none'"}});
     if(req.method!=='POST')return reply('Нет страницы',404);
     if(u.pathname==='/setup'){
       if((await req.formData()).get('key')!==env.WEBHOOK_SECRET)return reply('Неверный секрет',403);
@@ -325,5 +343,6 @@ export default {
 };
 // Source: Open-Meteo, noncommercial free tier. Forecasts are model-derived.
 // D1 is optional. No need to reconnect webhook or change existing secrets / cron.
+
 
 
