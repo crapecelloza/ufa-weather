@@ -18,7 +18,7 @@ global.fetch=async (url,opts)=>{
 const req=(text,id=99,key=env.WEBHOOK_SECRET,e=env)=>worker.fetch(new Request('https://example.org/telegram',{method:'POST',headers:{'X-Telegram-Bot-Api-Secret-Token':key},body:JSON.stringify({message:{chat:{id,type:'private'},text}})}),e);
 assert.equal((await req('/start',42,'z')).status,403);
 assert.equal(messages.length,0);
-for(const [cmd,expected] of [['/start','Ощущается'],['📅 Сегодня','вероятность осадков'],['🏙 Сравнить районы','Разница'],['🚶 Когда выйти','осадки 10%'],['📉 Что изменится','⬇️'],['📍 Мой район','Выбери район'],['📍 Кировский','Ближайшие 8 часов']]){
+for(const [cmd,expected] of [['/start','Ощущается'],['📅 Сегодня','вероятность осадков'],['🏙 Сравнить районы','Разница'],['🚶 Когда выйти','осадки 10%'],['📉 Что изменится','⬇️'],['📍 Мой район','Выбери основной район'],['📍 Кировский','Ближайшие 8 часов']]){
  await req(cmd);assert.ok(messages.at(-1).text.includes(expected),cmd);assert.equal(messages.at(-1).chat_id,99);
  assert.ok(messages.at(-1).text.length<4096);
 }
@@ -30,3 +30,38 @@ await req('/unsubscribe');assert.equal(db.prepare('SELECT COUNT(*) n FROM weathe
 await worker.scheduled({},env);assert.equal(String(messages.at(-1).chat_id),'42');
 await req('/start',100,env.WEBHOOK_SECRET,{...env,DB:undefined});assert.equal(messages.at(-1).chat_id,100);assert.ok(!messages.at(-1).reply_markup.keyboard.flat().includes('🔔 Подписаться'));
 console.log('PASS: public forecasts, seven districts, menu, hourly trend, district forecast, subscription, unsubscribe, owner cron, webhook security, no DB mode, caching.');
+
+await req('⭐ Дёмский',99);
+assert.match(messages.at(-1).text,/Основной район: <b>Дёмский/);
+await req('/weather',99);
+assert.match(messages.at(-1).text,/Дёмский/);
+assert.doesNotMatch(messages.at(-1).text,/Кировский/);
+await req('/today',99);
+assert.match(messages.at(-1).text,/Дёмский/);
+assert.doesNotMatch(messages.at(-1).text,/Кировский/);
+await req('/district',99);
+assert.match(messages.at(-1).text,/Ближайшие 8 часов/);
+await req('/all',99);
+assert.match(messages.at(-1).text,/Кировский/);
+await req('/rank',99);
+assert.match(messages.at(-1).text,/Кировский/);
+await req('/out',99);
+assert.match(messages.at(-1).text,/Дёмский/);
+assert.doesNotMatch(messages.at(-1).text,/Кировский/);
+await req('/weather',100);
+assert.match(messages.at(-1).text,/Кировский/);
+await req('⭐ Кировский',42);
+await req('/subscribe',99);
+await worker.scheduled({},env);
+const owner=messages.slice(-2).find(x=>String(x.chat_id)==='42');
+const sub=messages.slice(-2).find(x=>String(x.chat_id)==='99');
+assert.match(owner.text,/Кировский/);
+assert.doesNotMatch(owner.text,/Дёмский/);
+assert.match(sub.text,/Дёмский/);
+assert.doesNotMatch(sub.text,/Кировский/);
+await req('🌍 Без основного района',99);
+await req('/weather',99);
+assert.match(messages.at(-1).text,/Кировский/);
+await req('/version',99);
+assert.match(messages.at(-1).text,/1\.2\.0/);
+console.log('PASS: primary district selection, user isolation, forecasts, whole city, ranking, personalized cron, reset, version.');

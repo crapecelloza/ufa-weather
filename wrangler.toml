@@ -5,3 +5,8 @@ keep_vars = true
 
 [triggers]
 crons = ["30 2 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "ufa-weather-db"
+database_id = "00cadc43-b389-4dd9-b65e-ca55655bce52"
